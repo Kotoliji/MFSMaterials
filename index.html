@@ -101,15 +101,29 @@
     z-index: 2;
   }
   .hero-pane { position: relative; overflow: hidden; }
-  .hero-img {
+
+  /* стек = весь столбец, двигается transform-ом для slide-in */
+  .hero-stack {
+    position: absolute; inset: 0;
+    will-change: transform;
+    transform: translate3d(0, 0, 0);
+  }
+  .hero-stack.left  { transform: translate3d(0,  100%, 0); }   /* старт снизу */
+  .hero-stack.right { transform: translate3d(0, -100%, 0); }   /* старт сверху */
+
+  /* каждый слой = одно фото проекта.
+     Слой 0 — базовый (стоит на месте). Каждый следующий въезжает поверх него
+     ТОЙ ЖЕ slide-анимацией что и intro: левый стек — снизу вверх, правый —
+     сверху вниз. Z-index растёт по DOM-порядку, поэтому новые перекрывают старые. */
+  .hero-layer {
     position: absolute; inset: 0;
     width: 100%; height: 100%;
     object-fit: cover;
     will-change: transform;
-    transform: translate3d(0, 0, 0);
   }
-  .hero-img.left   { transform: translate3d(0,  100%, 0); }
-  .hero-img.right  { transform: translate3d(0, -100%, 0); }
+  /* стартовые позиции слоёв i>=1 — за краем по правильной стороне */
+  .hero-stack.left  > .hero-layer:not(:first-child) { transform: translate3d(0,  100%, 0); }
+  .hero-stack.right > .hero-layer:not(:first-child) { transform: translate3d(0, -100%, 0); }
 
   /* ---------- PROJECT CARD (центральная панель) ---------- */
   .card-wrap {
@@ -253,8 +267,7 @@
   <div class="logo">ARCHI</div>
   <nav class="menu">
     <a href="#">Projets</a>
-    <a href="#">Agence</a>
-    <a href="#">Process</a>
+    <a href="process.html">Process</a>
     <a href="shop.html">Shop</a>
     <a href="#">Contact</a>
     <span class="sep">—</span>
@@ -272,10 +285,20 @@
 
   <div class="hero-grid">
     <div class="hero-pane">
-      <img class="hero-img left"  data-placeholder="left"  alt="" />
+      <div class="hero-stack left" id="stackLeft">
+        <img class="hero-layer" src="photos/p01.jpg" alt=""/>
+        <img class="hero-layer" src="photos/p05.jpg" alt=""/>
+        <img class="hero-layer" src="photos/p10.jpg" alt=""/>
+        <img class="hero-layer" src="photos/p15.jpg" alt=""/>
+      </div>
     </div>
     <div class="hero-pane">
-      <img class="hero-img right" data-placeholder="right" alt="" />
+      <div class="hero-stack right" id="stackRight">
+        <img class="hero-layer" src="photos/p02.jpg" alt=""/>
+        <img class="hero-layer" src="photos/p06.jpg" alt=""/>
+        <img class="hero-layer" src="photos/p11.jpg" alt=""/>
+        <img class="hero-layer" src="photos/p16.jpg" alt=""/>
+      </div>
     </div>
   </div>
 
@@ -309,18 +332,36 @@
 
 <script>
   /* ---- VIRTUAL SCROLL: страница не двигается, накапливаем дельту от колеса/тача ---- */
-  const intro    = document.getElementById('intro');
-  const left     = document.querySelector('.hero-img.left');
-  const right    = document.querySelector('.hero-img.right');
-  const cardMask = document.getElementById('cardMask');
-  const cardBg   = document.getElementById('cardBottom');
-  const hint     = document.getElementById('hint');
-  const bar      = document.getElementById('bar');
+  const intro       = document.getElementById('intro');
+  const stackLeft   = document.getElementById('stackLeft');
+  const stackRight  = document.getElementById('stackRight');
+  const layersLeft  = stackLeft.querySelectorAll('.hero-layer');
+  const layersRight = stackRight.querySelectorAll('.hero-layer');
+  const cardMask    = document.getElementById('cardMask');
+  const cardBg      = document.getElementById('cardBottom');
+  const hint        = document.getElementById('hint');
+  const bar         = document.getElementById('bar');
 
-  const MAX = 2000;          // сколько «пикселей» прокрутки нужно для всей анимации
-  let virtual = 0;           // накопленная виртуальная прокрутка
-  let target = 0;            // 0..1
-  let current = 0;           // сглаженный 0..1
+  /* проекты для цикла. Должно совпадать по количеству с .hero-layer в каждом стеке.
+     Меняешь проект — меняешь и соответствующее <img src> в HTML. */
+  const PROJECTS = [
+    { name: 'Tonnenami', city: 'Levallois', meta: 'Retail · 2025',      accent: '#e8923a' },
+    { name: 'Atokym',    city: 'Paris 1',   meta: 'Résidentiel · 2024', accent: '#cdb89a' },
+    { name: 'Mersaille', city: 'Lyon',      meta: 'Tertiaire · 2023',   accent: '#7a8a6a' },
+    { name: 'Volute',    city: 'Bordeaux',  meta: 'Hôtel · 2025',       accent: '#b85a4a' },
+  ];
+
+  /* разметка прокрутки в АБСОЛЮТНЫХ пикселях:
+     INTRO_END  — конец intro-анимации (картинки/карточка въехали, виден проект 0)
+     CYCLE_LEN  — px на один переход между проектами
+     После INTRO_END каждые CYCLE_LEN px crossfade на следующий проект. */
+  const INTRO_END = 1400;
+  const CYCLE_LEN = 700;
+  const MAX = INTRO_END + Math.max(0, PROJECTS.length - 1) * CYCLE_LEN;
+
+  let virtual = 0;
+  let target  = 0;
+  let current = 0;
   const SMOOTH = 0.09;
 
   function setVirtual(v) {
@@ -360,76 +401,21 @@
   const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
   const seg  = (p, a, b) => Math.min(Math.max((p - a) / (b - a), 0), 1);
 
-  function tick() {
-    current += (target - current) * SMOOTH;
-
-    const introOut = ease(seg(current, 0, 0.35));
-    intro.style.opacity   = 1 - introOut;
-    intro.style.transform = `translate3d(0, ${introOut * -40}px, 0)`;
-
-    const imgIn = ease(seg(current, 0.05, 0.7));
-    left.style.transform  = `translate3d(0, ${(1 - imgIn) *  100}%, 0)`;
-    right.style.transform = `translate3d(0, ${(1 - imgIn) * -100}%, 0)`;
-
-    // карточка въезжает снизу (0.25..0.85)
-    const cIn = ease(seg(current, 0.25, 0.85));
-    cardMask.style.transform = `translate3d(0, ${(1 - cIn) * 120}%, 0)`;
-
-    hint.style.opacity = (1 - ease(seg(current, 0, 0.2))) * 0.7;
-
-    bar.style.transform = `scaleX(${current})`;
-
-    requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
-
-  /* ---- автосмена проектов (текст + цвет + материалы) ---- */
-  const projects = [
-    {
-      name: 'Tonnenami', city: 'Levallois', meta: 'Retail · 2025',
-      accent: '#e8923a',
-      matLeft:  ['#c5a47e', '#6b4a2b'],
-      matRight: ['#9aa6b2', '#46505c'],
-    },
-    {
-      name: 'Atokym', city: 'Paris 1', meta: 'Résidentiel · 2024',
-      accent: '#cdb89a',
-      matLeft:  ['#d8c4a3', '#8a6b3f'],
-      matRight: ['#b8a89a', '#5a463a'],
-    },
-    {
-      name: 'Mersaille', city: 'Lyon', meta: 'Tertiaire · 2023',
-      accent: '#7a8a6a',
-      matLeft:  ['#a3b09a', '#4d5a44'],
-      matRight: ['#d4cab9', '#80735c'],
-    },
-    {
-      name: 'Volute', city: 'Bordeaux', meta: 'Hôtel · 2025',
-      accent: '#b85a4a',
-      matLeft:  ['#d8a89a', '#8a3a2a'],
-      matRight: ['#c8b8a8', '#6a5040'],
-    },
-  ];
-
+  /* слоты для текста карточки — обновляются дискретно при смене проекта */
   const slots = {
     name: document.querySelector('[data-slot="name"]'),
     city: document.querySelector('[data-slot="city"]'),
     meta: document.querySelector('[data-slot="meta"]'),
   };
 
-  function makeGradient([a, b]) {
-    return "data:image/svg+xml;utf8," + encodeURIComponent(
-      `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 1100' preserveAspectRatio='xMidYMid slice'>
-         <defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>
-           <stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/>
-         </linearGradient></defs>
-         <rect width='800' height='1100' fill='url(#g)'/>
-       </svg>`);
-  }
-
-  let pIdx = 0;
-  function applyProject(p) {
-    // текст — с лёгким fade
+  /* применяем дискретное состояние проекта (текст + цвет карточки).
+     Фотослои интерполируются непрерывно в tick() — здесь не трогаем. */
+  let lastIdx = -1;
+  function applyProjectMeta(idx) {
+    if (idx === lastIdx) return;
+    lastIdx = idx;
+    const p = PROJECTS[idx];
+    // текст — лёгкий fade через .is-out
     Object.values(slots).forEach(el => el.classList.add('is-out'));
     setTimeout(() => {
       slots.name.textContent = p.name;
@@ -437,26 +423,61 @@
       slots.meta.textContent = p.meta;
       Object.values(slots).forEach(el => el.classList.remove('is-out'));
     }, 320);
-
-    // цвет нижней половины карточки
+    // цвет карточки — CSS-transition сглаживает (см. .card-half.bottom)
     cardBg.style.backgroundColor = p.accent;
-
-    // материалы по бокам — кроссфейд через смену src
-    left.style.transition  = 'opacity .5s ease';
-    right.style.transition = 'opacity .5s ease';
-    left.style.opacity = right.style.opacity = '0';
-    setTimeout(() => {
-      left.src  = makeGradient(p.matLeft);
-      right.src = makeGradient(p.matRight);
-      left.style.opacity = right.style.opacity = '1';
-    }, 320);
   }
 
-  applyProject(projects[0]);
-  setInterval(() => {
-    pIdx = (pIdx + 1) % projects.length;
-    applyProject(projects[pIdx]);
-  }, 4500);
+  function tick() {
+    current += (target - current) * SMOOTH;
+    const v = current * MAX;            // абсолютные «пиксели» прокрутки
+
+    /* INTRO (0 .. INTRO_END) — стартовая анимация: текст + картинки + карточка */
+    const introOut = ease(seg(v, 0,    490));
+    const imgIn    = ease(seg(v, 70,   980));
+    const cIn      = ease(seg(v, 350,  1190));
+
+    intro.style.opacity   = 1 - introOut;
+    intro.style.transform = `translate3d(0, ${introOut * -40}px, 0)`;
+
+    stackLeft.style.transform  = `translate3d(0, ${(1 - imgIn) *  100}%, 0)`;
+    stackRight.style.transform = `translate3d(0, ${(1 - imgIn) * -100}%, 0)`;
+
+    cardMask.style.transform = `translate3d(0, ${(1 - cIn) * 120}%, 0)`;
+
+    /* CYCLE — после INTRO_END смена проектов по скроллу той же slide-анимацией.
+       Каждый следующий слой въезжает поверх предыдущего:
+         левый  — снизу вверх (translateY 100% → 0%)
+         правый — сверху вниз (translateY -100% → 0%) */
+    const indexFloat = Math.max(0, (v - INTRO_END) / CYCLE_LEN);
+
+    layersLeft.forEach((img, i) => {
+      img.style.zIndex = i + 1;
+      let ty = 0;
+      if (i > 0) ty = (1 - ease(seg(indexFloat, i - 1, i))) * 100;   // снизу
+      img.style.transform = `translate3d(0, ${ty}%, 0)`;
+    });
+    layersRight.forEach((img, i) => {
+      img.style.zIndex = i + 1;
+      let ty = 0;
+      if (i > 0) ty = (1 - ease(seg(indexFloat, i - 1, i))) * -100;  // сверху
+      img.style.transform = `translate3d(0, ${ty}%, 0)`;
+    });
+
+    /* дискретная смена текста и цвета — по ближайшему целому индексу */
+    applyProjectMeta(
+      Math.min(PROJECTS.length - 1, Math.max(0, Math.round(indexFloat)))
+    );
+
+    /* HUD */
+    hint.style.opacity   = (1 - ease(seg(v, 0, 280))) * 0.7;
+    bar.style.transform  = `scaleX(${current})`;
+
+    requestAnimationFrame(tick);
+  }
+
+  /* стартовое состояние — проект 0 уже на месте */
+  applyProjectMeta(0);
+  requestAnimationFrame(tick);
 </script>
 
 </body>

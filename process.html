@@ -1,0 +1,1370 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MFS — Process</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;900&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+
+<style>
+  *,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #efece4;
+    --ink: #1a1a1a;
+    --muted: rgba(26,26,26,.65);
+  }
+
+  html, body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+
+  /* ---------- NAV ---------- */
+  .nav {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 26px 40px;
+    pointer-events: none;
+    mix-blend-mode: difference;
+    color: #fff;
+  }
+  .nav .logo { font-weight: 700; letter-spacing: .02em; font-size: 22px; pointer-events: auto; }
+  .nav .menu {
+    display: flex; gap: 28px; pointer-events: auto;
+    font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+  }
+  .nav .menu a { color: inherit; text-decoration: none; opacity: .9; transition: opacity .25s; }
+  .nav .menu a:hover { opacity: 1; }
+  .nav .menu a.active { opacity: 1; }
+  .nav .menu .sep { opacity: .4; }
+
+  /* ---------- STAGE ---------- */
+  .stage {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  /* контейнер всего процесс-контента — уезжает ВВЕРХ при переходе к products.
+     Имеет transform → служит «containing block» для своих fixed-детей,
+     поэтому photo-frame, initial-layer и т.д. движутся вместе с ним. */
+  .process-stage {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    background: var(--bg);
+    transform: translate3d(0, 0, 0);
+    will-change: transform;
+  }
+
+  /* ---------- PHOTO (анимируется small → fullscreen) ----------
+     Рамка = тонкая линия (1px border) на 5px отступе от фото.
+     Свет «сверху-справа»: внутренние короткие тени на ВЕРХ и ПРАВО,
+     наружные мягкие тени уходят ВНИЗ-ВЛЕВО (объём + блик).
+     Всё гасится через --frame (1 → 0) к моменту fullscreen.
+  */
+  .photo-frame {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: var(--w, 340px);
+    height: var(--h, 420px);
+    transform: translate(-50%, -50%);
+    background: var(--bg);
+    padding: var(--pad, 5px);
+    border: 1px solid rgba(40, 30, 20, calc(.55 * var(--frame, 1)));
+    box-shadow:
+      /* внутренние тени — короткие, по верх+право (в сторону источника света) */
+      inset  0   6px 14px -4px rgba(0,0,0, calc(.22 * var(--frame, 1))),   /* верх внутрь */
+      inset -6px 0   14px -4px rgba(0,0,0, calc(.22 * var(--frame, 1))),   /* право внутрь */
+      /* внешние тени — длинные, влево-вниз (как от объекта под солнцем сверху-справа) */
+      -10px 14px 32px -8px rgba(0,0,0, calc(.32 * var(--frame, 1))),       /* большая мягкая */
+      -3px  5px  10px -3px rgba(0,0,0, calc(.22 * var(--frame, 1)));       /* прижатая контактная */
+    z-index: 3;
+    will-change: width, height, padding, border-color;
+  }
+  .photo-frame img {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .photo-overlay {
+    position: absolute;
+    inset: var(--pad, 5px);
+    background: rgba(0,0,0,0);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  /* ---------- INITIAL TEXT (PROCESS + tagline) ---------- */
+  .initial-layer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 6;
+    will-change: opacity, transform;
+  }
+  .title-process {
+    position: absolute;
+    top: 70%;
+    left: 50%;
+    transform: translate(-50%, 0);
+    font-family: 'Inter', sans-serif;
+    font-weight: 900;
+    font-size: clamp(72px, 11vw, 180px);
+    letter-spacing: -0.04em;
+    line-height: 1;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .tagline {
+    position: absolute;
+    top: calc(70% + clamp(80px, 12vw, 200px));
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 11px;
+    letter-spacing: .2em;
+    text-transform: uppercase;
+    color: var(--ink);
+    text-align: center;
+    line-height: 1.7;
+    white-space: nowrap;
+  }
+  .ms-corner {
+    position: absolute;
+    bottom: 22px;
+    font-family: 'Playfair Display', serif;
+    font-weight: 700;
+    font-size: 26px;
+    letter-spacing: -.04em;
+    color: transparent;
+    -webkit-text-stroke: 1.2px rgba(26,26,26,.55);
+    line-height: 1;
+  }
+  .ms-corner.left  { left: 28px; }
+  .ms-corner.right { right: 28px; }
+
+  /* ---------- FINAL OVERLAY (LE SOCLE / COMMUN / NOTRE PROCESS) ---------- */
+  .final-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 8;
+    pointer-events: none;
+    color: #fff;
+    overflow: hidden;
+  }
+  .big-text {
+    position: absolute;
+    font-family: 'Inter', sans-serif;
+    font-weight: 800;
+    font-size: clamp(28px, 4.4vw, 68px);
+    letter-spacing: -0.015em;
+    line-height: .95;
+    color: #fff;
+    text-shadow: 0 2px 18px rgba(0,0,0,.35);
+    will-change: transform, opacity;
+    opacity: 0;
+  }
+  .big-text.tl { top: 84px;    left: 30px; }
+  .big-text.tr { top: 84px;    right: 30px; text-align: right; }
+  .big-text.bl { bottom: 64px; left: 30px; }
+  .big-text.br { bottom: 64px; right: 30px; text-align: right; }
+
+  .small-text {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    letter-spacing: .32em;
+    text-transform: uppercase;
+    color: #fff;
+    text-shadow: 0 1px 6px rgba(0,0,0,.4);
+    will-change: opacity;
+    opacity: 0;
+  }
+  .small-text.tc { top: 94px; }
+  .small-text.bc { bottom: 110px; }
+
+  /* ---------- INFO PANEL (раздвижная штора с MFS + текстом) ----------
+     Принцип: внешний .info-panel имеет ширину 0..max и overflow:hidden.
+     Внутри .info-stage с фиксированной шириной центрирован absolute.
+     Когда панель растёт — она «открывает» содержимое, как занавес.
+     Буквы M F S ВСЕГДА на своих местах внутри stage — видны по мере раскрытия.
+  */
+  .info-panel {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: var(--panel-w, 0px);
+    height: clamp(150px, 19vh, 190px);
+    transform: translate(-50%, -50%);
+    background: rgba(212, 202, 178, .94);
+    overflow: hidden;
+    z-index: 9;
+    pointer-events: none;
+    will-change: width;
+    box-shadow: 0 30px 70px -28px rgba(0,0,0,.45);
+  }
+
+  .info-stage {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: var(--stage-w, 1000px);
+    height: 100%;
+    transform: translateX(-50%);
+  }
+
+  .info-letters {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    pointer-events: none;
+  }
+  .info-letters .ifl {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: 700;
+    font-size: clamp(110px, 18vh, 170px);
+    line-height: 1;
+    letter-spacing: -.04em;
+    color: transparent;
+    -webkit-text-stroke: 1.4px rgba(40, 28, 14, .55);
+    user-select: none;
+  }
+
+  /* мёртвая зона в центре, чтобы текст не наезжал на M и S */
+  .info-text-wrap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 24%;
+    overflow: hidden;
+  }
+  .info-text {
+    text-align: center;
+    font-size: 11px;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--ink);
+    line-height: 1.7;
+    transform: translateY(120%);
+    opacity: 0;
+    will-change: transform, opacity;
+  }
+  .info-text p { margin: 6px 0; }
+
+  /* ---------- PRODUCTS (фуллскрин-страницы каталога) ----------
+     Скрины уже содержат полный дизайн (текст + материалы + номер),
+     поэтому object-fit: contain — чтобы ничего не обрезалось.
+     Белый фон вокруг — нейтральный, под полиграфию. */
+  .products-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: #ffffff;
+    overflow: hidden;
+    transform: translateY(100%);
+    will-change: transform;
+    pointer-events: none;
+  }
+  .product {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    will-change: opacity;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .product img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;          /* показываем страницу целиком */
+    object-position: center;
+    display: block;
+  }
+
+  /* ---------- TROIS PARCOURS (выезжает после product-04) ----------
+     Внутри 4 «экрана» по 100vh, скроллим нативно колесом
+     когда виртуальная анимация уже завершена. */
+  .parcours-section {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: var(--bg);
+    transform: translateY(100%);
+    will-change: transform;
+    pointer-events: none;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .parcours-section.is-active { pointer-events: auto; }
+
+  /* единичный экран внутри секции */
+  .screen {
+    width: 100%;
+    min-height: 100vh;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Screen 1 — TROIS PARCOURS (старый layout с padding) */
+  .screen-parcours {
+    padding: clamp(80px, 11vh, 120px) clamp(28px, 4vw, 64px) clamp(40px, 6vh, 80px);
+  }
+
+  .parcours-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 60px;
+    margin-bottom: clamp(60px, 10vh, 120px);
+  }
+  .parcours-title {
+    font-family: 'Inter', system-ui, sans-serif;
+    font-weight: 900;
+    font-size: clamp(48px, 7vw, 110px);
+    line-height: .92;
+    letter-spacing: -0.04em;
+    color: var(--ink);
+  }
+  .parcours-title.right { text-align: right; }
+
+  .parcours-lead {
+    margin-top: 22px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--ink);
+    max-width: 38ch;
+  }
+
+  .parcours-listwrap {
+    margin-top: auto;
+    width: 100%;
+    transition: width .55s cubic-bezier(.6,.05,.2,1);
+  }
+  /* когда открыт detail — список ужимается до левой половины */
+  .parcours-section.has-detail .parcours-listwrap { width: 50%; }
+  .parcours-section.has-detail .parcours-title.right { opacity: 0; transition: opacity .35s ease; }
+
+  .parcours-list { list-style: none; }
+  .parcours-item {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 40px;
+    padding: clamp(20px, 2.6vh, 32px) 4px;
+    border-top: 1px solid rgba(26,26,26,.22);
+    cursor: pointer;
+    transition: opacity .35s ease, padding-left .25s ease;
+  }
+  .parcours-item:last-child { border-bottom: 1px solid rgba(26,26,26,.22); }
+  .parcours-item:hover { padding-left: 14px; }
+
+  .p-name {
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    font-size: clamp(22px, 2.8vw, 38px);
+    letter-spacing: -.01em;
+    transition: font-weight .25s ease;
+  }
+  .p-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11px;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--ink);
+  }
+  .p-mark { font-style: normal; opacity: .7; font-size: 13px; line-height: 1; }
+  .p-toggle {
+    font-family: 'Inter', sans-serif;
+    font-weight: 300;
+    font-size: 24px;
+    line-height: 1;
+    color: var(--ink);
+    width: 32px;
+    text-align: right;
+    transition: transform .35s ease;
+  }
+
+  /* состояния аккордеона */
+  .parcours-list.has-open .parcours-item:not(.is-open) { opacity: .35; }
+  .parcours-item.is-open .p-name    { font-weight: 800; }
+  .parcours-item.is-open .p-toggle  { transform: rotate(45deg); }   /* + → × */
+
+  /* боковая панель с описанием — fixed, чтобы не растягивалась на всю
+     scroll-высоту parcours-section (там теперь 4 экрана = ~400vh).
+     parcours-section имеет transform → создаёт containing block для fixed-детей. */
+  .parcours-detail {
+    position: fixed;
+    top: 0; right: 0; bottom: 0;
+    width: 50%;
+    background: #b5a98a;
+    color: var(--ink);
+    padding: 90px clamp(40px, 5vw, 80px) 60px;
+    transform: translateX(100%);
+    transition: transform .55s cubic-bezier(.6,.05,.2,1);
+    overflow-y: auto;
+    z-index: 5;
+    pointer-events: none;
+  }
+  .parcours-detail.is-open {
+    transform: translateX(0);
+    pointer-events: auto;
+  }
+  .detail-close {
+    position: absolute;
+    top: 28px; right: 38px;
+    background: none;
+    border: none;
+    font-family: inherit;
+    font-size: 30px;
+    font-weight: 300;
+    line-height: 1;
+    color: var(--ink);
+    cursor: pointer;
+    padding: 6px 10px;
+  }
+  .detail-meta {
+    position: absolute;
+    top: 36px; right: 86px;
+    font-size: 11px;
+    letter-spacing: .15em;
+    color: var(--ink);
+    opacity: .85;
+  }
+  .parcours-detail h3 {
+    font-family: 'Inter', sans-serif;
+    font-weight: 700;
+    font-size: clamp(20px, 1.6vw, 26px);
+    line-height: 1.3;
+    letter-spacing: -.01em;
+    margin-bottom: 22px;
+  }
+  .parcours-detail p {
+    font-size: 15px;
+    line-height: 1.55;
+    margin-bottom: 18px;
+  }
+  .detail-list {
+    list-style: none;
+    margin: 28px 0 26px;
+  }
+  .detail-list li {
+    font-size: 13px;
+    line-height: 1.55;
+    padding-left: 22px;
+    position: relative;
+    margin-bottom: 12px;
+  }
+  .detail-list li::before {
+    content: '✦';
+    position: absolute;
+    left: 0; top: 0;
+    font-size: 12px;
+    opacity: .7;
+  }
+  .detail-list li strong { font-weight: 700; }
+  .detail-tagline {
+    font-size: 14px;
+    line-height: 1.55;
+    margin-top: 28px;
+  }
+  .detail-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 24px;
+    font-size: 11px;
+    letter-spacing: .2em;
+    text-transform: uppercase;
+    color: var(--ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 4px;
+  }
+  .detail-cta span { font-size: 13px; }
+
+  @media (max-width: 720px) {
+    .parcours-header { flex-direction: column; gap: 24px; }
+    .parcours-title.right { text-align: left; }
+    .parcours-item { gap: 18px; grid-template-columns: 1fr auto; }
+    .p-tag { display: none; }
+    .parcours-section.has-detail .parcours-listwrap { width: 100%; }
+    .parcours-detail { width: 100%; padding: 80px 24px 40px; }
+  }
+
+  /* ====================================================================
+     Screen 2 — NOTRE ACCOMPAGNEMENT
+  ==================================================================== */
+  .screen-accomp {
+    padding: clamp(40px, 6vh, 80px) clamp(28px, 4vw, 80px);
+    align-items: center;
+    justify-content: center;
+  }
+  .accomp-card {
+    background: #b5a98a;        /* такой же тёмно-беж как detail-панель */
+    width: 100%;
+    max-width: 1500px;
+    padding: clamp(48px, 6vh, 80px) clamp(40px, 5vw, 90px);
+    display: flex;
+    flex-direction: column;
+    gap: clamp(40px, 6vh, 80px);
+  }
+  .accomp-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 40px;
+  }
+  .accomp-title {
+    font-family: 'Inter', sans-serif;
+    font-weight: 900;
+    font-size: clamp(48px, 7vw, 110px);
+    line-height: .92;
+    letter-spacing: -.04em;
+    color: var(--ink);
+  }
+  .accomp-lead {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--ink);
+    max-width: 42ch;
+  }
+  .accomp-body {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 60px;
+    align-items: end;
+  }
+  .accomp-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: clamp(14px, 2.4vh, 22px);
+  }
+  .accomp-list li {
+    font-size: 14px;
+    line-height: 1.4;
+    padding-left: 22px;
+    position: relative;
+  }
+  .accomp-list li::before {
+    content: '✦';
+    position: absolute;
+    left: 0; top: 0;
+    font-size: 12px;
+    opacity: .7;
+  }
+  .accomp-cta-box {
+    position: relative;
+    width: clamp(280px, 28vw, 420px);
+    height: clamp(160px, 22vh, 240px);
+    border: 1px solid rgba(26,26,26,.35);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 28px;
+    text-decoration: none;
+    color: var(--ink);
+    overflow: hidden;
+  }
+  .accomp-mark {
+    position: absolute;
+    left: 22px; top: 50%;
+    transform: translateY(-50%);
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: 700;
+    font-size: clamp(110px, 14vw, 200px);
+    line-height: 1;
+    letter-spacing: -.04em;
+    color: transparent;
+    -webkit-text-stroke: 1px rgba(26,26,26,.25);
+    pointer-events: none;
+    user-select: none;
+  }
+  .accomp-cta {
+    position: relative;
+    z-index: 1;
+    font-size: 11px;
+    letter-spacing: .25em;
+    text-transform: uppercase;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .accomp-cta i { font-style: normal; font-size: 13px; }
+
+  /* ====================================================================
+     Screen 3 — QUIET LUXURY + photo gallery
+  ==================================================================== */
+  .screen-quiet {
+    padding: clamp(80px, 12vh, 140px) clamp(20px, 4vw, 60px) 0;
+    align-items: center;
+    text-align: center;
+    gap: clamp(28px, 5vh, 60px);
+  }
+  .quiet-title {
+    font-family: 'Inter', sans-serif;
+    font-weight: 900;
+    font-size: clamp(40px, 5.6vw, 92px);
+    line-height: 1;
+    letter-spacing: -.035em;
+    color: var(--ink);
+  }
+  .quiet-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 22px 44px;
+    background: #cdc4af;
+    color: var(--ink);
+    font-size: 11px;
+    letter-spacing: .25em;
+    text-transform: uppercase;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background .25s ease;
+  }
+  .quiet-cta:hover { background: #beb39a; }
+  .quiet-cta i    { font-style: normal; font-size: 13px; }
+
+  .quiet-gallery {
+    display: flex;
+    gap: 12px;
+    width: 100%;
+    margin-top: auto;       /* прижимает галерею к низу экрана */
+    padding: 0 16px 0;
+  }
+  .quiet-gallery img {
+    flex: 1 1 0;
+    min-width: 0;
+    height: clamp(180px, 30vh, 280px);
+    object-fit: cover;
+    display: block;
+  }
+
+  /* ====================================================================
+     Screen 4 — Контакты + Newsletter
+  ==================================================================== */
+  .screen-contact {
+    padding: 0;
+    justify-content: space-between;
+  }
+  .contact-top {
+    padding: clamp(80px, 12vh, 140px) clamp(28px, 4vw, 60px) clamp(40px, 6vh, 80px);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 60px;
+  }
+  .contact-text {
+    font-family: 'Inter', sans-serif;
+    font-size: clamp(18px, 1.8vw, 26px);
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -.01em;
+    color: var(--ink);
+  }
+  .contact-links {
+    display: flex;
+    gap: clamp(24px, 4vw, 64px);
+  }
+  .contact-links a {
+    font-size: 11px;
+    letter-spacing: .25em;
+    text-transform: uppercase;
+    font-weight: 600;
+    color: var(--ink);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-bottom: 1px solid transparent;
+    padding-bottom: 4px;
+    transition: border-color .2s ease;
+  }
+  .contact-links a:hover { border-bottom-color: var(--ink); }
+  .contact-links a i { font-style: normal; font-size: 13px; }
+
+  .contact-bottom {
+    flex: 1;
+    /* embossed MS-паттерн фоном — мягкий, нейтральный */
+    background-color: #e0d8c4;
+    background-image:
+      radial-gradient(circle at 20% 20%, rgba(255,255,255,.5) 0%, transparent 40%),
+      radial-gradient(circle at 80% 80%, rgba(0,0,0,.04) 0%, transparent 40%);
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 40px;
+    padding: 60px clamp(28px, 4vw, 60px);
+    position: relative;
+  }
+  .newsletter-card {
+    grid-column: 2;
+    background: #cdc4af;
+    width: clamp(280px, 28vw, 380px);
+    aspect-ratio: 3 / 4;
+    padding: 32px 28px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    box-shadow: 0 20px 50px -25px rgba(0,0,0,.25);
+  }
+  .newsletter-label {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: 400;
+    font-size: 22px;
+    letter-spacing: -.01em;
+    color: var(--ink);
+  }
+  .newsletter-input {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 8px;
+  }
+  .newsletter-input input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    font-family: inherit;
+    font-size: 11px;
+    letter-spacing: .25em;
+    text-transform: uppercase;
+    color: var(--ink);
+    padding: 4px 0;
+  }
+  .newsletter-input input::placeholder {
+    color: var(--ink);
+    opacity: .7;
+  }
+  .newsletter-input button {
+    background: none;
+    border: none;
+    color: var(--ink);
+    font-size: 14px;
+    cursor: pointer;
+    padding: 4px 6px;
+  }
+  .contact-address {
+    grid-column: 3;
+    justify-self: end;
+    font-style: normal;
+    font-size: 11px;
+    letter-spacing: .25em;
+    text-transform: uppercase;
+    color: var(--ink);
+    line-height: 1.6;
+    text-align: right;
+  }
+
+  @media (max-width: 720px) {
+    .accomp-header { flex-direction: column; gap: 12px; }
+    .accomp-body   { grid-template-columns: 1fr; }
+    .accomp-cta-box { width: 100%; height: 140px; justify-self: stretch; }
+    .quiet-title   { font-size: clamp(34px, 9vw, 60px); }
+    .quiet-gallery img { height: 130px; }
+    .contact-top   { flex-direction: column; align-items: flex-start; gap: 28px; }
+    .contact-bottom { grid-template-columns: 1fr; }
+    .newsletter-card { grid-column: 1; margin: 0 auto; }
+    .contact-address { grid-column: 1; justify-self: start; text-align: left; }
+  }
+
+  /* ---------- SCROLL HINT ---------- */
+  .scroll-hint {
+    position: absolute;
+    left: 50%; bottom: 28px;
+    transform: translateX(-50%);
+    font-size: 11px; letter-spacing: .3em; text-transform: uppercase;
+    color: var(--ink);
+    opacity: .6;
+    z-index: 11;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    will-change: opacity;
+  }
+  .scroll-hint .line {
+    width: 1px; height: 28px; background: currentColor;
+    transform-origin: top;
+    animation: hintLine 1.8s ease-in-out infinite;
+  }
+  @keyframes hintLine {
+    0%,100% { transform: scaleY(0); transform-origin: top; }
+    45%     { transform: scaleY(1); transform-origin: top; }
+    55%     { transform: scaleY(1); transform-origin: bottom; }
+    100%    { transform: scaleY(0); transform-origin: bottom; }
+  }
+
+  /* ---------- PROGRESS BAR ---------- */
+  .progress {
+    position: absolute;
+    left: 40px; right: 40px; bottom: 14px;
+    height: 1px;
+    background: rgba(26,26,26,.18);
+    z-index: 20;
+    overflow: hidden;
+    will-change: opacity;
+  }
+  .progress > span {
+    display: block; height: 100%; background: var(--ink);
+    transform: scaleX(0); transform-origin: left;
+    will-change: transform;
+  }
+
+  @media (max-width: 720px) {
+    .nav { padding: 20px; }
+    .nav .menu { display: none; }
+    .title-process { font-size: clamp(54px, 16vw, 100px); }
+    .tagline { font-size: 9px; white-space: normal; max-width: 80vw; }
+    .big-text { font-size: clamp(22px, 6vw, 40px); }
+    .big-text.tl, .big-text.bl { left: 18px; }
+    .big-text.tr, .big-text.br { right: 18px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <a class="logo" href="index.html" style="text-decoration:none;color:inherit;">ARCHI</a>
+  <nav class="menu">
+    <a href="index.html">Projets</a>
+    <a href="process.html" class="active">Process</a>
+    <a href="shop.html">Shop</a>
+    <a href="index.html">Contact</a>
+    <span class="sep">—</span>
+    <a href="#">Instagram</a>
+  </nav>
+</header>
+
+<main class="stage" id="stage">
+
+  <!-- ===== PROCESS-секция (уезжает вверх когда докручиваем до products) ===== -->
+  <div class="process-stage" id="processStage">
+
+    <!-- фото (small → fullscreen) -->
+    <div class="photo-frame" id="photoFrame">
+      <img src="photos/process.jpg" alt="" />
+      <div class="photo-overlay" id="photoOverlay"></div>
+    </div>
+
+    <!-- стартовый текст -->
+    <div class="initial-layer" id="initialLayer">
+      <h1 class="title-process">PROCESS</h1>
+      <p class="tagline">CHAQUE PROJET NAÎT D'UNE INTENTION SIMPLE :<br/>CRÉER DES LIEUX JUSTES, ÉLÉGANTS ET DURABLES.</p>
+      <div class="ms-corner left">MS</div>
+      <div class="ms-corner right">MS</div>
+    </div>
+
+    <!-- финальный текст поверх фото -->
+    <div class="final-layer" id="finalLayer">
+      <div class="small-text tc">Notre process</div>
+      <div class="big-text   tl">LE SOCLE</div>
+      <div class="big-text   tr">COMMUN</div>
+      <div class="big-text   bl">LE SOCLE</div>
+      <div class="big-text   br">COMMUN</div>
+      <div class="small-text bc">Notre process</div>
+    </div>
+
+    <!-- центральная плашка — раздвигается из центра, открывая M F S и текст -->
+    <div class="info-panel" id="infoPanel">
+      <div class="info-stage">
+        <div class="info-letters" aria-hidden="true">
+          <span class="ifl">M</span>
+          <span class="ifl">F</span>
+          <span class="ifl">S</span>
+        </div>
+        <div class="info-text-wrap">
+          <div class="info-text" id="infoText">
+            <p>Quel que soit le type de projet,<br/>notre méthode repose sur un cadre clair et éprouvé.</p>
+            <p>Un socle commun que nous adaptons ensuite<br/>à chaque contexte.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+  <!-- ===== /PROCESS-секция ===== -->
+
+  <!-- витрина товаров — всплывает снизу после процесс-анимации,
+       прокрутка дальше переключает страницы каталога 01..04 -->
+  <div class="products-layer" id="productsLayer">
+    <div class="product"><img src="photos/product-01.png" alt="Product 01"/></div>
+    <div class="product"><img src="photos/product-02.png" alt="Product 02"/></div>
+    <div class="product"><img src="photos/product-03.png" alt="Product 03"/></div>
+    <div class="product"><img src="photos/product-04.png" alt="Product 04"/></div>
+  </div>
+
+  <!-- TROIS PARCOURS — выезжает снизу после последнего product.
+       Внутри: 4 «экрана» прокрутки. Первый — кликабельный аккордеон.
+       Остальные — обычные страницы, прокрутка нативная. -->
+  <section class="parcours-section" id="parcoursSection">
+
+  <!-- ===== Screen 1: TROIS PARCOURS (аккордеон) ===== -->
+  <div class="screen screen-parcours">
+    <header class="parcours-header">
+      <div class="parcours-left">
+        <h2 class="parcours-title">TROIS<br/>PARCOURS</h2>
+        <p class="parcours-lead">
+          Parce que chaque projet n'a pas le même rythme<br/>
+          ni les mêmes enjeux, notre méthode s'adapte.
+        </p>
+      </div>
+      <h2 class="parcours-title right">SELON VOTRE<br/>PROJET</h2>
+    </header>
+
+    <div class="parcours-listwrap">
+      <ul class="parcours-list">
+        <li class="parcours-item" data-key="resi-user">
+          <span class="p-name">Résidentiel</span>
+          <span class="p-tag"><i class="p-mark">✦</i> pour utilisateur</span>
+          <span class="p-toggle" aria-hidden="true">+</span>
+        </li>
+        <li class="parcours-item" data-key="resi-invest">
+          <span class="p-name">Résidentiel</span>
+          <span class="p-tag"><i class="p-mark">✦</i> pour investisseur</span>
+          <span class="p-toggle" aria-hidden="true">+</span>
+        </li>
+        <li class="parcours-item" data-key="retail">
+          <span class="p-name">Retail concept</span>
+          <span class="p-tag"><i class="p-mark">✦</i> pour marque</span>
+          <span class="p-toggle" aria-hidden="true">+</span>
+        </li>
+      </ul>
+    </div>
+  </div>
+  <!-- ===== /Screen 1 ===== -->
+
+  <!-- ===== Screen 2: NOTRE ACCOMPAGNEMENT ===== -->
+  <div class="screen screen-accomp">
+    <div class="accomp-card">
+      <div class="accomp-header">
+        <h2 class="accomp-title">NOTRE</h2>
+        <h2 class="accomp-title">ACCOMPAGNEMENT</h2>
+      </div>
+      <p class="accomp-lead">
+        Selon la mission confiée, vous bénéficiez<br/>
+        d'un accompagnement complet, exigeant et précis.
+      </p>
+      <div class="accomp-body">
+        <ul class="accomp-list">
+          <li>Direction artistique et planche matière</li>
+          <li>Plans et dessins de conception détaillés</li>
+          <li>Projections et rendus 3D réalistes</li>
+          <li>Dossier de consultation pour préparation du chantier</li>
+          <li>Dossier des autorisations administratives</li>
+          <li>Accompagnement chantier et suivi d'exécution</li>
+          <li>Sélections mobilier et décoration</li>
+        </ul>
+        <a class="accomp-cta-box" href="#">
+          <span class="accomp-mark" aria-hidden="true">MS</span>
+          <span class="accomp-cta">Let's talk <i>↗</i></span>
+        </a>
+      </div>
+    </div>
+  </div>
+  <!-- ===== /Screen 2 ===== -->
+
+  <!-- ===== Screen 3: QUIET LUXURY + галерея ===== -->
+  <div class="screen screen-quiet">
+    <h2 class="quiet-title">QUIET LUXURY<br/>INTERIORS SHAPED<br/>BY TRUE STORIES</h2>
+    <a class="quiet-cta" href="#">Nos projets <i>↗</i></a>
+    <div class="quiet-gallery">
+      <img src="photos/p01.jpg" alt=""/>
+      <img src="photos/p02.jpg" alt=""/>
+      <img src="photos/p04.jpg" alt=""/>
+      <img src="photos/p06.jpg" alt=""/>
+      <img src="photos/p07.jpg" alt=""/>
+      <img src="photos/p09.jpg" alt=""/>
+      <img src="photos/p11.jpg" alt=""/>
+      <img src="photos/p13.jpg" alt=""/>
+      <img src="photos/p15.jpg" alt=""/>
+      <img src="photos/p18.jpg" alt=""/>
+    </div>
+  </div>
+  <!-- ===== /Screen 3 ===== -->
+
+  <!-- ===== Screen 4: Контакты + Newsletter ===== -->
+  <div class="screen screen-contact">
+    <div class="contact-top">
+      <p class="contact-text">
+        Nous concevons des lieux uniques,<br/>
+        pensés pour être vécus, et<br/>
+        dessinés pour traverser le temps.
+      </p>
+      <nav class="contact-links">
+        <a href="mailto:hello@mfs.fr">Mail <i>↗</i></a>
+        <a href="#">Whatsapp <i>↗</i></a>
+        <a href="tel:+33000000000">Phone <i>↗</i></a>
+      </nav>
+    </div>
+    <div class="contact-bottom">
+      <form class="newsletter-card" onsubmit="return false">
+        <span class="newsletter-label">Newsletter</span>
+        <label class="newsletter-input">
+          <input type="email" placeholder="Votre email" required/>
+          <button type="submit" aria-label="Subscribe">↗</button>
+        </label>
+      </form>
+      <address class="contact-address">
+        12 BD RASPAIL<br/>PARIS 7
+      </address>
+    </div>
+  </div>
+  <!-- ===== /Screen 4 ===== -->
+
+    <!-- Боковые панели — каждая для своего пункта -->
+    <aside class="parcours-detail" data-for="resi-user">
+      <button class="detail-close" aria-label="Fermer">×</button>
+      <div class="detail-meta">©26 MERSI</div>
+      <h3>Un accompagnement sur mesure, pas à pas.</h3>
+      <p>Nous avançons en co-construction, avec une validation à chaque étape clé.</p>
+      <p>Le projet se construit progressivement, en intégrant vos retours et votre manière de vivre les espaces.</p>
+      <ul class="detail-list">
+        <li>Analyse approfondie de vos usages et priorités</li>
+        <li>Définition des intentions architecturales</li>
+        <li>Ajustements successifs des plans et volumes</li>
+        <li>Sélections guidées des matières et ambiances</li>
+        <li>Arbitrages budgétaires en continu</li>
+        <li><strong>Constitution des dossiers administratifs</strong> : demandes auprès du syndic, autorisations nécessaires, échanges avec l'urbanisme le cas échéant</li>
+        <li>Accompagnement jusqu'à la livraison</li>
+      </ul>
+      <p class="detail-tagline">Un processus rassurant, pensé pour vous permettre de décider avec sérénité.</p>
+      <a class="detail-cta" href="#">Let's talk <span>↗</span></a>
+    </aside>
+
+    <aside class="parcours-detail" data-for="resi-invest">
+      <button class="detail-close" aria-label="Fermer">×</button>
+      <div class="detail-meta">©26 MERSI</div>
+      <h3>Un projet pensé pour la valorisation.</h3>
+      <p>Nous structurons chaque décision en gardant l'optique d'investissement à l'esprit, sans compromis sur la qualité.</p>
+      <p>L'équilibre entre investissement initial, attractivité locative et valeur de revente reste au cœur de nos arbitrages.</p>
+      <ul class="detail-list">
+        <li>Analyse de marché et de la cible locative</li>
+        <li>Optimisation de la surface utile et des usages</li>
+        <li>Sélection de matériaux durables et entretenables</li>
+        <li>Choix esthétiques calibrés pour l'attractivité</li>
+        <li>Suivi rigoureux du budget et des délais</li>
+        <li><strong>Constitution des dossiers techniques et administratifs</strong></li>
+        <li>Livraison clé en main, prête à louer</li>
+      </ul>
+      <p class="detail-tagline">Une approche pragmatique, au service de la rentabilité de votre actif.</p>
+      <a class="detail-cta" href="#">Let's talk <span>↗</span></a>
+    </aside>
+
+    <aside class="parcours-detail" data-for="retail">
+      <button class="detail-close" aria-label="Fermer">×</button>
+      <div class="detail-meta">©26 MERSI</div>
+      <h3>Une expérience qui raconte la marque.</h3>
+      <p>Chaque espace de vente devient le prolongement physique de votre identité, pensé pour traduire vos valeurs en parcours client.</p>
+      <p>De la vitrine au comptoir, nous orchestrons les éléments architecturaux, les matériaux et les détails pour servir votre récit.</p>
+      <ul class="detail-list">
+        <li>Décodage de l'ADN de marque et du positionnement</li>
+        <li>Définition d'un concept architectural reproductible</li>
+        <li>Scénographie du parcours client et zoning fonctionnel</li>
+        <li>Sélection des matières, finitions et signalétique</li>
+        <li>Conformité aux normes ERP et accessibilité</li>
+        <li><strong>Pilotage du chantier et coordination des corps d'état</strong></li>
+        <li>Roll-out et déclinaison sur d'autres points de vente</li>
+      </ul>
+      <p class="detail-tagline">Un concept fort, pensé pour s'incarner et grandir avec votre marque.</p>
+      <a class="detail-cta" href="#">Let's talk <span>↗</span></a>
+    </aside>
+
+  </section>
+
+  <!-- подсказка scroll -->
+  <div class="scroll-hint" id="hint">
+    <span>scroll</span>
+    <span class="line"></span>
+  </div>
+
+  <!-- индикатор прогресса -->
+  <div class="progress" id="progress"><span id="bar"></span></div>
+</main>
+
+<script>
+  /* ---------- refs ---------- */
+  const processStage   = document.getElementById('processStage');
+  const photoFrame     = document.getElementById('photoFrame');
+  const photoOverlay   = document.getElementById('photoOverlay');
+  const initialLayer   = document.getElementById('initialLayer');
+  const finalLayer     = document.getElementById('finalLayer');
+  const bigTexts       = finalLayer.querySelectorAll('.big-text');
+  const smallTexts     = finalLayer.querySelectorAll('.small-text');
+  const infoPanel      = document.getElementById('infoPanel');
+  const infoText       = document.getElementById('infoText');
+  const productsLayer  = document.getElementById('productsLayer');
+  const products       = productsLayer.querySelectorAll('.product');
+  const parcoursSection = document.getElementById('parcoursSection');
+  const hint          = document.getElementById('hint');
+  const progress      = document.getElementById('progress');
+  const bar           = document.getElementById('bar');
+
+  /* предзагрузка product-фоток */
+  Array.from(products).forEach(p => { const im = new Image(); im.src = p.querySelector('img').src; });
+
+  /* ---------- стартовые размеры рамки ---------- */
+  const START_W   = 340;
+  const START_H   = 420;
+  const START_PAD = 5;
+
+  /* ---------- разметка прокрутки в АБСОЛЮТНЫХ пикселях ---------- */
+  const PROCESS_END    = 2800;
+  const PRODUCTS_LEAD  = 200;                   // px на въезд слоя products
+  const PRODUCT_LEN    = 800;                   // px на каждую slide-up смену
+  const PRODUCTS_END   = PROCESS_END + PRODUCTS_LEAD
+                        + Math.max(0, products.length - 1) * PRODUCT_LEN;
+                        // 2800 + 200 + 3*800 = 5400
+  const PARCOURS_LEAD  = 250;                   // px на спуск products → parcours
+  const MAX = PRODUCTS_END + PARCOURS_LEAD;     // 5650
+  let virtual = 0, target = 0, current = 0;
+  const SMOOTH = 0.09;
+
+  function setVirtual(v) {
+    const prev = virtual;
+    virtual = Math.min(Math.max(v, 0), MAX);
+    target = virtual / MAX;
+    // если уходим со страницы parcours назад — сбрасываем нативный скролл,
+    // чтобы при повторном заходе пользователь был на первом экране
+    if (prev >= MAX && virtual < MAX) {
+      parcoursSection.scrollTop = 0;
+      closeAllParcours && closeAllParcours();
+    }
+  }
+
+  /* решает, отдать ли скролл нативной прокрутке parcours-section.
+     Возвращает true если событие НЕ надо перехватывать. */
+  function nativeScrollOk(deltaY, target) {
+    // открытый detail — его внутренняя прокрутка
+    if (target && target.closest && target.closest('.parcours-detail.is-open')) return true;
+
+    // parcours полностью въехал — даём ему нативный скролл по 4 экранам
+    if (virtual >= MAX) {
+      const top = parcoursSection.scrollTop;
+      const max = parcoursSection.scrollHeight - parcoursSection.clientHeight;
+      if (deltaY > 0 && top < max - 0.5) return true;   // вниз ещё есть куда
+      if (deltaY < 0 && top > 0.5)        return true;   // вверх ещё есть куда
+    }
+    return false;
+  }
+
+  window.addEventListener('wheel', (e) => {
+    if (nativeScrollOk(e.deltaY, e.target)) return;
+    e.preventDefault();
+    setVirtual(virtual + e.deltaY);
+  }, { passive: false });
+
+  let touchY = null;
+  window.addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (touchY == null) return;
+    const dy = touchY - e.touches[0].clientY;
+    if (nativeScrollOk(dy, e.target)) { touchY = e.touches[0].clientY; return; }
+    touchY = e.touches[0].clientY;
+    setVirtual(virtual + dy * 2.2);
+    e.preventDefault();
+  }, { passive: false });
+  window.addEventListener('touchend', () => { touchY = null; }, { passive: true });
+
+  window.addEventListener('keydown', (e) => {
+    const step = 80;
+    if (['ArrowDown','PageDown',' '].includes(e.key)) { e.preventDefault(); setVirtual(virtual + step); }
+    if (['ArrowUp','PageUp'].includes(e.key))         { e.preventDefault(); setVirtual(virtual - step); }
+    if (e.key === 'Home') { e.preventDefault(); setVirtual(0); }
+    if (e.key === 'End')  { e.preventDefault(); setVirtual(MAX); }
+  });
+
+  /* ---------- helpers ---------- */
+  const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+  const seg  = (p, a, b) => Math.min(Math.max((p - a) / (b - a), 0), 1);
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  /* ---------- main loop ---------- */
+  function tick() {
+    current += (target - current) * SMOOTH;
+    const v = current * MAX;     // прогресс в АБСОЛЮТНЫХ виртуальных пикселях
+
+    /* === PROCESS-секция (0 .. 2800) ====================================== */
+
+    /* Phase A (0 .. 500) — стартовый текст исчезает */
+    const initialOut = ease(seg(v, 0, 500));
+    initialLayer.style.opacity   = 1 - initialOut;
+    initialLayer.style.transform = `translateY(${initialOut * -30}px)`;
+
+    /* Phase B (0 .. 1400) — фото расширяется */
+    const photoExpand = ease(seg(v, 0, 1400));
+    const w   = lerp(START_W,   window.innerWidth,  photoExpand);
+    const h   = lerp(START_H,   window.innerHeight, photoExpand);
+    const pad = lerp(START_PAD, 0,                  photoExpand);
+
+    photoFrame.style.setProperty('--w',     w   + 'px');
+    photoFrame.style.setProperty('--h',     h   + 'px');
+    photoFrame.style.setProperty('--pad',   pad + 'px');
+    photoFrame.style.setProperty('--frame', (1 - photoExpand).toFixed(3));
+
+    /* затемнение фото для читаемости белого текста */
+    const darken = ease(seg(v, 1180, 1960)) * 0.30;
+    photoOverlay.style.background = `rgba(0,0,0,${darken})`;
+
+    /* Phase C (1100 .. 1700) — угловые надписи въезжают снизу */
+    const slideIn = ease(seg(v, 1100, 1700));
+    const oy = (1 - slideIn) * 180;
+    bigTexts.forEach((el) => {
+      el.style.opacity   = slideIn;
+      el.style.transform = `translateY(${oy}px)`;
+    });
+    smallTexts.forEach((el) => {
+      el.style.opacity   = slideIn * 0.95;
+      el.style.transform = `translate(-50%, ${oy * 0.6}px)`;
+    });
+
+    /* Phase D (1850 .. 2450) — плашка раздвигается из центра */
+    const panelOpen = ease(seg(v, 1850, 2450));
+    const stageW = Math.min(window.innerWidth * 0.78, 1100);
+    infoPanel.style.setProperty('--stage-w', stageW + 'px');
+    infoPanel.style.setProperty('--panel-w', (panelOpen * stageW) + 'px');
+
+    /* Phase E (2400 .. 2800) — текст в плашке снизу вверх */
+    const textIn = ease(seg(v, 2400, PROCESS_END));
+    infoText.style.opacity   = textIn;
+    infoText.style.transform = `translateY(${(1 - textIn) * 120}%)`;
+
+    /* === ВЕРТИКАЛЬНАЯ ПРОКРУТКА МЕЖДУ СЕКЦИЯМИ ============================
+       Каждый слой имеет два состояния: «зашёл снизу» и «ушёл вверх».
+       Объединяем формулой:  translateY = ((1 - in) - out) * 100%
+         in=0,out=0 → +100% (за нижним краем, ещё не пришёл)
+         in=1,out=0 →    0% (на месте)
+         in=1,out=1 → -100% (ушёл вверх) */
+
+    // process: всегда «пришёл», уходит к моменту PROCESS_END+LEAD
+    const processOut  = ease(seg(v, PROCESS_END, PROCESS_END + PRODUCTS_LEAD));
+    processStage.style.transform = `translate3d(0, ${-processOut * 100}%, 0)`;
+
+    // products: приходит на PROCESS_END..+LEAD, уходит на PRODUCTS_END..+PARCOURS_LEAD
+    const productsIn  = ease(seg(v, PROCESS_END, PROCESS_END + PRODUCTS_LEAD));
+    const productsOut = ease(seg(v, PRODUCTS_END, PRODUCTS_END + PARCOURS_LEAD));
+    const productsTy  = ((1 - productsIn) - productsOut) * 100;
+    productsLayer.style.transform = `translate3d(0, ${productsTy}%, 0)`;
+
+    // parcours: приходит на PRODUCTS_END..+PARCOURS_LEAD
+    const parcoursIn = ease(seg(v, PRODUCTS_END, PRODUCTS_END + PARCOURS_LEAD));
+    parcoursSection.style.transform = `translate3d(0, ${(1 - parcoursIn) * 100}%, 0)`;
+    parcoursSection.classList.toggle('is-active', parcoursIn > 0.5);
+    // если уехали со страницы — закрываем открытый аккордеон
+    if (parcoursIn < 0.3 && parcoursSection.classList.contains('has-detail')) {
+      closeAllParcours();
+    }
+
+    /* === Stack-up между ПРОДУКТАМИ (только когда уже на product-01) ========
+       Каждое следующее фото i+1 въезжает СНИЗУ ВВЕРХ поверх предыдущего.
+       z-index растёт с i — новое всегда поверх. */
+    const pProgress = Math.max(0,
+      (v - PROCESS_END - PRODUCTS_LEAD) / PRODUCT_LEN);    // 0..(N-1)
+    products.forEach((el, i) => {
+      el.style.zIndex = i + 1;
+      el.style.opacity = 1;
+      let ty;
+      if (i === 0) {
+        ty = 0;                                            // базовый слой
+      } else {
+        const t = ease(seg(pProgress, i - 1, i));          // 0 → 1
+        ty = (1 - t) * 100;                                // 100% (снизу) → 0%
+      }
+      el.style.transform = `translateY(${ty}%)`;
+    });
+
+    /* === HUD ============================================================== */
+    hint.style.opacity     = (1 - ease(seg(v, 0, 420))) * 0.6;
+    progress.style.opacity = 1 - ease(seg(v, PROCESS_END - 200, PROCESS_END));
+    bar.style.transform    = `scaleX(${current})`;
+
+    requestAnimationFrame(tick);
+  }
+
+  /* инициализация рамки */
+  photoFrame.style.setProperty('--w',     START_W   + 'px');
+  photoFrame.style.setProperty('--h',     START_H   + 'px');
+  photoFrame.style.setProperty('--pad',   START_PAD + 'px');
+  photoFrame.style.setProperty('--frame', '1');
+
+  requestAnimationFrame(tick);
+
+  /* ============================================================
+     PARCOURS — аккордеон с боковой detail-панелью
+  ============================================================ */
+  const pItems   = parcoursSection.querySelectorAll('.parcours-item');
+  const pDetails = parcoursSection.querySelectorAll('.parcours-detail');
+  const pList    = parcoursSection.querySelector('.parcours-list');
+
+  function closeAllParcours() {
+    pItems.forEach(i => i.classList.remove('is-open'));
+    pDetails.forEach(d => d.classList.remove('is-open'));
+    pList.classList.remove('has-open');
+    parcoursSection.classList.remove('has-detail');
+  }
+
+  pItems.forEach(item => {
+    item.addEventListener('click', () => {
+      const wasOpen = item.classList.contains('is-open');
+      closeAllParcours();
+      if (!wasOpen) {
+        const key = item.dataset.key;
+        const target = parcoursSection.querySelector(`.parcours-detail[data-for="${key}"]`);
+        item.classList.add('is-open');
+        if (target) target.classList.add('is-open');
+        pList.classList.add('has-open');
+        parcoursSection.classList.add('has-detail');
+      }
+    });
+  });
+
+  parcoursSection.querySelectorAll('.detail-close').forEach(btn => {
+    btn.addEventListener('click', (e) => { e.stopPropagation(); closeAllParcours(); });
+  });
+
+  // Esc закрывает открытую панель
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && parcoursSection.classList.contains('has-detail')) {
+      closeAllParcours();
+    }
+  });
+
+  // нативный скролл секции ниже первого экрана — закрываем detail-панель,
+  // иначе она fixed-ом торчит над контентом screen-2/3/4
+  parcoursSection.addEventListener('scroll', () => {
+    if (parcoursSection.classList.contains('has-detail') &&
+        parcoursSection.scrollTop > window.innerHeight * 0.4) {
+      closeAllParcours();
+    }
+  }, { passive: true });
+</script>
+
+</body>
+</html>
