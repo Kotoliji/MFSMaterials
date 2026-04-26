@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Architecture — Intro</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=Playfair+Display:ital,wght@0,400;1,400&display=swap" rel="stylesheet">
+
+<style>
+  *,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #efece4;
+    --ink: #1a1a1a;
+    --muted: rgba(26,26,26,.65);
+  }
+
+  html, body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+
+    /* НИКАКОГО реального скролла — всё на одном экране */
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+
+  /* ---------- NAV ---------- */
+  .nav {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 26px 40px;
+    pointer-events: none;
+    mix-blend-mode: difference;
+    color: #fff;
+  }
+  .nav .logo { font-weight: 700; letter-spacing: .02em; font-size: 22px; pointer-events: auto; }
+  .nav .menu {
+    display: flex; gap: 28px; pointer-events: auto;
+    font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+  }
+  .nav .menu a { color: inherit; text-decoration: none; opacity: .9; transition: opacity .25s; }
+  .nav .menu a:hover { opacity: 1; }
+  .nav .menu .sep { opacity: .4; }
+
+  /* ---------- ОДНА СЦЕНА НА ВЕСЬ ЭКРАН ---------- */
+  .stage {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  /* ---------- HERO INTRO ---------- */
+  .intro {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    z-index: 5;
+    will-change: opacity, transform;
+  }
+  .intro .eyebrow {
+    font-size: 11px; letter-spacing: .35em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 22px;
+  }
+  .intro h1 {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: 400;
+    font-size: clamp(56px, 11vw, 180px);
+    line-height: .95;
+    letter-spacing: -0.02em;
+  }
+  .intro h1 em { font-style: italic; }
+  .intro .lead {
+    margin-top: 26px;
+    font-size: 13px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--muted); max-width: 38ch; line-height: 1.6;
+  }
+
+  /* ---------- IMAGES ---------- */
+  .hero-grid {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    z-index: 2;
+  }
+  .hero-pane { position: relative; overflow: hidden; }
+  .hero-img {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    will-change: transform;
+    transform: translate3d(0, 0, 0);
+  }
+  .hero-img.left   { transform: translate3d(0,  100%, 0); }
+  .hero-img.right  { transform: translate3d(0, -100%, 0); }
+
+  /* ---------- PROJECT CARD (центральная панель) ---------- */
+  .card-wrap {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    z-index: 10;
+    pointer-events: none;
+  }
+  .card-mask {
+    overflow: hidden;
+    border-radius: 2px;
+    box-shadow: 0 30px 80px -30px rgba(0,0,0,.25);
+    transform: translate3d(0, 120%, 0);
+    will-change: transform;
+    width: min(820px, 78vw);
+  }
+  .card {
+    position: relative;
+    width: 100%;
+    height: 200px;
+    display: grid;
+    grid-template-rows: 1fr 1fr;
+    isolation: isolate;
+    pointer-events: auto;
+  }
+
+  .card-half {
+    position: relative;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 28px;
+    transition: background-color .8s ease;
+  }
+  .card-half.top    { background: #c9c4ba; color: var(--ink); }
+  .card-half.bottom { background: var(--accent, #e8923a); color: var(--ink); }
+
+  /* MFS-водяной знак — единый блок поверх обеих половин */
+  .card-mark {
+    position: absolute;
+    inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+    z-index: 1;
+    overflow: hidden;
+  }
+  .card-mark span {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: 700;
+    font-size: 200px;
+    line-height: 1;
+    letter-spacing: -.04em;
+    color: rgba(0,0,0,.18);
+    text-shadow:
+      0 1px 0 rgba(255,255,255,.35),
+      0 -1px 0 rgba(0,0,0,.08);
+    user-select: none;
+  }
+
+  .card-line {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    letter-spacing: .04em;
+    transition: opacity .35s ease;
+  }
+  .card-line.title { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .card-line.muted { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; opacity: .85; }
+  .card-line .arrow {
+    width: 18px; height: 18px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .card-line .arrow svg { width: 100%; height: 100%; display: block; }
+
+  .card-half .right { text-align: right; }
+
+  /* плавная смена контента */
+  .swap { transition: opacity .35s ease, transform .35s ease; }
+  .swap.is-out { opacity: 0; transform: translateY(-6px); }
+
+  /* ---------- PROGRESS BAR ---------- */
+  .progress {
+    position: absolute;
+    left: 40px; right: 40px; bottom: 14px;
+    height: 1px;
+    background: rgba(26,26,26,.15);
+    z-index: 20;
+    overflow: hidden;
+  }
+  .progress > span {
+    display: block;
+    height: 100%;
+    background: var(--ink);
+    transform: scaleX(0);
+    transform-origin: left;
+    will-change: transform;
+  }
+
+  /* ---------- SCROLL HINT ---------- */
+  .scroll-hint {
+    position: absolute;
+    left: 50%; bottom: 40px;
+    transform: translateX(-50%);
+    font-size: 11px; letter-spacing: .3em; text-transform: uppercase;
+    color: var(--ink);
+    opacity: .7;
+    z-index: 11;
+    will-change: opacity;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .scroll-hint .line {
+    width: 1px; height: 36px; background: currentColor;
+    transform-origin: top;
+    animation: hintLine 1.8s ease-in-out infinite;
+  }
+  @keyframes hintLine {
+    0%,100% { transform: scaleY(0); transform-origin: top; }
+    45%     { transform: scaleY(1); transform-origin: top; }
+    55%     { transform: scaleY(1); transform-origin: bottom; }
+    100%    { transform: scaleY(0); transform-origin: bottom; }
+  }
+
+  @media (max-width: 720px) {
+    .nav { padding: 20px; }
+    .nav .menu { display: none; }
+    .hero-meta { padding: 18px 20px; font-size: 10px; }
+    .project-title { font-size: clamp(48px, 16vw, 120px); }
+    .intro h1 { font-size: clamp(48px, 16vw, 120px); }
+    .progress { left: 20px; right: 20px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scroll-hint .line { animation: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="logo">ARCHI</div>
+  <nav class="menu">
+    <a href="#">Projets</a>
+    <a href="#">Agence</a>
+    <a href="#">Process</a>
+    <a href="shop.html">Shop</a>
+    <a href="#">Contact</a>
+    <span class="sep">—</span>
+    <a href="#">Instagram</a>
+  </nav>
+</header>
+
+<div class="stage" id="stage">
+
+  <div class="intro" id="intro">
+    <div class="eyebrow">Atelier d'architecture · Paris</div>
+    <h1>Architecture<br/><em>de matière.</em></h1>
+    <div class="lead">Крутите колесом — анимация играет на месте</div>
+  </div>
+
+  <div class="hero-grid">
+    <div class="hero-pane">
+      <img class="hero-img left"  data-placeholder="left"  alt="" />
+    </div>
+    <div class="hero-pane">
+      <img class="hero-img right" data-placeholder="right" alt="" />
+    </div>
+  </div>
+
+  <div class="card-wrap">
+    <div class="card-mask" id="cardMask">
+      <article class="card" id="card">
+        <div class="card-half top">
+          <div class="card-line title swap" data-slot="name">Tonnenami</div>
+          <div class="card-line arrow">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M7 17 L17 7 M9 7 H17 V15"/>
+            </svg>
+          </div>
+        </div>
+        <div class="card-half bottom" id="cardBottom">
+          <div class="card-line muted swap" data-slot="city">Levallois</div>
+          <div class="card-line muted right swap" data-slot="meta">Retail · 2025</div>
+        </div>
+        <div class="card-mark"><span>MFS</span></div>
+      </article>
+    </div>
+  </div>
+
+  <div class="scroll-hint" id="hint">
+    <span>scroll</span>
+    <span class="line"></span>
+  </div>
+
+  <div class="progress"><span id="bar"></span></div>
+</div>
+
+<script>
+  /* ---- VIRTUAL SCROLL: страница не двигается, накапливаем дельту от колеса/тача ---- */
+  const intro    = document.getElementById('intro');
+  const left     = document.querySelector('.hero-img.left');
+  const right    = document.querySelector('.hero-img.right');
+  const cardMask = document.getElementById('cardMask');
+  const cardBg   = document.getElementById('cardBottom');
+  const hint     = document.getElementById('hint');
+  const bar      = document.getElementById('bar');
+
+  const MAX = 2000;          // сколько «пикселей» прокрутки нужно для всей анимации
+  let virtual = 0;           // накопленная виртуальная прокрутка
+  let target = 0;            // 0..1
+  let current = 0;           // сглаженный 0..1
+  const SMOOTH = 0.09;
+
+  function setVirtual(v) {
+    virtual = Math.min(Math.max(v, 0), MAX);
+    target = virtual / MAX;
+  }
+
+  /* колесо мыши */
+  window.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    setVirtual(virtual + e.deltaY);
+  }, { passive: false });
+
+  /* touch (мобилки) */
+  let touchY = null;
+  window.addEventListener('touchstart', (e) => {
+    touchY = e.touches[0].clientY;
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (touchY == null) return;
+    const dy = touchY - e.touches[0].clientY;
+    touchY = e.touches[0].clientY;
+    setVirtual(virtual + dy * 2.2);
+    e.preventDefault();
+  }, { passive: false });
+  window.addEventListener('touchend', () => { touchY = null; }, { passive: true });
+
+  /* клавиатура */
+  window.addEventListener('keydown', (e) => {
+    const step = 80;
+    if (['ArrowDown','PageDown',' '].includes(e.key)) { e.preventDefault(); setVirtual(virtual + step); }
+    if (['ArrowUp','PageUp'].includes(e.key))         { e.preventDefault(); setVirtual(virtual - step); }
+    if (e.key === 'Home') { e.preventDefault(); setVirtual(0); }
+    if (e.key === 'End')  { e.preventDefault(); setVirtual(MAX); }
+  });
+
+  const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+  const seg  = (p, a, b) => Math.min(Math.max((p - a) / (b - a), 0), 1);
+
+  function tick() {
+    current += (target - current) * SMOOTH;
+
+    const introOut = ease(seg(current, 0, 0.35));
+    intro.style.opacity   = 1 - introOut;
+    intro.style.transform = `translate3d(0, ${introOut * -40}px, 0)`;
+
+    const imgIn = ease(seg(current, 0.05, 0.7));
+    left.style.transform  = `translate3d(0, ${(1 - imgIn) *  100}%, 0)`;
+    right.style.transform = `translate3d(0, ${(1 - imgIn) * -100}%, 0)`;
+
+    // карточка въезжает снизу (0.25..0.85)
+    const cIn = ease(seg(current, 0.25, 0.85));
+    cardMask.style.transform = `translate3d(0, ${(1 - cIn) * 120}%, 0)`;
+
+    hint.style.opacity = (1 - ease(seg(current, 0, 0.2))) * 0.7;
+
+    bar.style.transform = `scaleX(${current})`;
+
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  /* ---- автосмена проектов (текст + цвет + материалы) ---- */
+  const projects = [
+    {
+      name: 'Tonnenami', city: 'Levallois', meta: 'Retail · 2025',
+      accent: '#e8923a',
+      matLeft:  ['#c5a47e', '#6b4a2b'],
+      matRight: ['#9aa6b2', '#46505c'],
+    },
+    {
+      name: 'Atokym', city: 'Paris 1', meta: 'Résidentiel · 2024',
+      accent: '#cdb89a',
+      matLeft:  ['#d8c4a3', '#8a6b3f'],
+      matRight: ['#b8a89a', '#5a463a'],
+    },
+    {
+      name: 'Mersaille', city: 'Lyon', meta: 'Tertiaire · 2023',
+      accent: '#7a8a6a',
+      matLeft:  ['#a3b09a', '#4d5a44'],
+      matRight: ['#d4cab9', '#80735c'],
+    },
+    {
+      name: 'Volute', city: 'Bordeaux', meta: 'Hôtel · 2025',
+      accent: '#b85a4a',
+      matLeft:  ['#d8a89a', '#8a3a2a'],
+      matRight: ['#c8b8a8', '#6a5040'],
+    },
+  ];
+
+  const slots = {
+    name: document.querySelector('[data-slot="name"]'),
+    city: document.querySelector('[data-slot="city"]'),
+    meta: document.querySelector('[data-slot="meta"]'),
+  };
+
+  function makeGradient([a, b]) {
+    return "data:image/svg+xml;utf8," + encodeURIComponent(
+      `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 1100' preserveAspectRatio='xMidYMid slice'>
+         <defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>
+           <stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/>
+         </linearGradient></defs>
+         <rect width='800' height='1100' fill='url(#g)'/>
+       </svg>`);
+  }
+
+  let pIdx = 0;
+  function applyProject(p) {
+    // текст — с лёгким fade
+    Object.values(slots).forEach(el => el.classList.add('is-out'));
+    setTimeout(() => {
+      slots.name.textContent = p.name;
+      slots.city.textContent = p.city;
+      slots.meta.textContent = p.meta;
+      Object.values(slots).forEach(el => el.classList.remove('is-out'));
+    }, 320);
+
+    // цвет нижней половины карточки
+    cardBg.style.backgroundColor = p.accent;
+
+    // материалы по бокам — кроссфейд через смену src
+    left.style.transition  = 'opacity .5s ease';
+    right.style.transition = 'opacity .5s ease';
+    left.style.opacity = right.style.opacity = '0';
+    setTimeout(() => {
+      left.src  = makeGradient(p.matLeft);
+      right.src = makeGradient(p.matRight);
+      left.style.opacity = right.style.opacity = '1';
+    }, 320);
+  }
+
+  applyProject(projects[0]);
+  setInterval(() => {
+    pIdx = (pIdx + 1) % projects.length;
+    applyProject(projects[pIdx]);
+  }, 4500);
+</script>
+
+</body>
+</html>
